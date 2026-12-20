@@ -85,6 +85,39 @@ docker compose up --build -d
    ```
 4. Discovered devices automatically appear when clicking **Scan Cameras** in the dashboard.
 
+## Free Cloud Deployment (Neon + Hugging Face Spaces + Vercel)
+
+No credit card required:
+- **Database**: [Neon.tech](https://neon.tech) Free PostgreSQL (persistent users, cameras, events & audit logs)
+- **Backend**: [Hugging Face Spaces](https://huggingface.co/new-space) Docker SDK, CPU Basic (**2 vCPU, 16 GB RAM, \$0/mo**) using root [Dockerfile](Dockerfile)
+- **Frontend**: [Vercel](https://vercel.com) Free Tier deploying `frontend/` with [vercel.json](frontend/vercel.json)
+
+### 1. Create Neon PostgreSQL Database
+1. Sign up on Neon → create project `fireguard-ai` → copy the **Connection string** (`postgresql://...sslmode=require`).
+   - FireGuard AI automatically normalizes `postgres://` / `postgresql://` to `postgresql+psycopg://`.
+
+### 2. Deploy Backend on Hugging Face Spaces
+1. Create a new **Space** → SDK: **Docker** → Hardware: **CPU basic (2 vCPU · 16 GB · Free)** → Visibility: **Public** (or Private).
+2. Connect/push this repository (with root `Dockerfile` listening on port `7860`).
+3. In **Space Settings → Variables and secrets**, add these **Secrets**:
+   - `APP_ENV` = `production`
+   - `DATABASE_URL` = *(your Neon `postgresql://...` connection string)*
+   - `JWT_SECRET_KEY` = *(random 48+ char URL-safe string)*
+   - `CREDENTIAL_ENCRYPTION_KEY` = *(Fernet key)*
+   - `CORS_ORIGINS` = `https://YOUR-VERCEL-APP.vercel.app` *(update right after Step 3)*
+   - `ADMIN_BOOTSTRAP_EMAIL` = *(optional first admin email)*
+   - `ADMIN_BOOTSTRAP_PASSWORD` = *(optional strong admin password)*
+4. Verify `https://YOUR-USERNAME-YOUR-SPACE.hf.space/api/health` returns `"model_status":"ready"`.
+
+### 3. Deploy Frontend on Vercel
+1. Import `https://github.com/KAVYA-RAJCyberX/FireGuardAI` in Vercel.
+2. Set **Root Directory** = `frontend`.
+3. Add **Environment Variable**:
+   - `VITE_API_ORIGIN` = `https://YOUR-USERNAME-YOUR-SPACE.hf.space` *(no trailing slash)*
+4. Click **Deploy**, then copy the live `https://...vercel.app` URL back into Hugging Face's `CORS_ORIGINS` secret (and `FRONTEND_URL`).
+
+> **Note**: Cloud backends cannot directly access local webcams (`device://0`) or private LAN RTSP cameras (`192.168.x.x`). Run `agent/agent.py` locally next to your cameras pointing `server_url` to your HF Space URL.
+
 ## Database Migrations
 
 ```powershell

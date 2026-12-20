@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, X } from 'lucide-react';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAlerts } from '../../contexts/AlertContext';
 import { apiFetch, formatDateTime, getAccessToken } from '../../lib/api';
+import { apiUrl } from '../../lib/config';
 import { DetectionEvent } from '../../lib/types';
 
 export function EventsPage() {
@@ -122,7 +123,7 @@ export function EventsPage() {
               <button onClick={() => setSnapshotEv(null)} className="text-slate-400 hover:text-slate-800"><X className="h-5 w-5" /></button>
             </div>
             <img
-              src={`/api/events/snapshots/${encodeURIComponent(snapshotEv.snapshot_filename)}?token=${encodeURIComponent(getAccessToken() || '')}`}
+              src={apiUrl(`/api/events/snapshots/${encodeURIComponent(snapshotEv.snapshot_filename)}?token=${encodeURIComponent(getAccessToken() || '')}`)}
               alt="Fire detection evidence"
               className="w-full max-h-[75vh] object-contain bg-black"
             />

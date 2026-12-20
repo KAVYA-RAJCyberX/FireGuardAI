@@ -128,6 +128,12 @@ class Settings(BaseSettings):
     notification_max_retries: int = 3
 
     def ensure_secrets(self) -> None:
+        # Normalize Neon / Supabase / Railway Postgres URLs to SQLAlchemy psycopg v3 driver
+        if self.database_url.startswith("postgres://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgres://"):]
+        elif self.database_url.startswith("postgresql://"):
+            self.database_url = "postgresql+psycopg://" + self.database_url[len("postgresql://"):]
+
         is_prod = self.app_env.lower() == "production"
         if not self.jwt_secret_key or not self.credential_encryption_key:
             if is_prod:
@@ -146,7 +152,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def resolved_model_path(self) -> Path:

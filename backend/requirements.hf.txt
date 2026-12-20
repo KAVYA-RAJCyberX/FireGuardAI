@@ -1,0 +1,38 @@
+# Lightweight CPU-only requirements for Hugging Face Spaces (2 vCPU / 16 GB RAM Free Tier)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.1.0
+torchvision>=0.16.0
+
+ultralytics>=8.3.0
+opencv-python-headless>=4.8.0
+numpy>=1.24.0
+pillow>=10.0.0
+
+# Web Framework & ASGI
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+websockets>=12.0
+
+# Database (PostgreSQL via psycopg v3 for Neon / Supabase + SQLite fallback)
+sqlalchemy>=2.0.30
+alembic>=1.13.0
+psycopg[binary]>=3.2.0
+
+# Validation & Settings
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+email-validator>=2.1.0
+python-dotenv>=1.0.0
+
+# Security & Auth
+argon2-cffi>=23.1.0
+pyjwt>=2.9.0
+cryptography>=42.0.0
+
+# System Monitoring & HTTP
+psutil>=5.9.0
+httpx>=0.27.0
+requests>=2.31.0
+wsdiscovery>=2.0.0
+google-auth>=2.29.0

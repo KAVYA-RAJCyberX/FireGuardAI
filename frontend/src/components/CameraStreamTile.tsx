@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import { streamOrigin } from '../lib/config';
 import { Camera } from '../lib/types';
 import { StatusBadge } from './StatusBadge';
 import { AlertTriangle, Play, Square } from 'lucide-react';
@@ -22,13 +23,9 @@ export function CameraStreamTile({
           method: 'POST',
         });
         if (active) {
-          // Connect directly to the backend during Vite dev so http-proxy never buffers MJPEG chunks;
-          // production deployments use same-origin Nginx with proxy_buffering off.
-          const devOrigin =
-            import.meta.env.DEV && window.location.port === '5173'
-              ? `${window.location.protocol}//${window.location.hostname}:8000`
-              : '';
-          setStreamUrl(`${devOrigin}${res.stream_url}`);
+          // Uses VITE_API_ORIGIN on Vercel/split deploy, direct :8000 in Vite dev,
+          // and same-origin Nginx (proxy_buffering off) in Docker Compose.
+          setStreamUrl(`${streamOrigin()}${res.stream_url}`);
           setError(null);
         }
       } catch (e) {

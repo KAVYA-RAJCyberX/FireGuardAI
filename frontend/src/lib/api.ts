@@ -1,3 +1,5 @@
+import { apiUrl } from './config';
+
 const ACCESS_KEY = 'fg_access_token';
 const REFRESH_KEY = 'fg_refresh_token';
 
@@ -35,7 +37,7 @@ async function tryRefreshToken(): Promise<boolean> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
-        const res = await fetch('/api/auth/refresh', {
+        const res = await fetch(apiUrl('/api/auth/refresh'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refresh_token: refresh }),
@@ -71,7 +73,7 @@ export async function apiFetch<T = unknown>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(apiUrl(path), { ...options, headers });
   if (res.status === 401 && retryOn401 && !path.includes('/api/auth/login') && !path.includes('/api/auth/refresh')) {
     const ok = await tryRefreshToken();
     if (ok) {

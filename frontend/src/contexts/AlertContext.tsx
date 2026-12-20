@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { audibleAlarm } from '../lib/alarm';
 import { apiFetch, getAccessToken } from '../lib/api';
+import { wsUrl } from '../lib/config';
 import { useAuth } from './AuthContext';
 
 export interface ActiveFireAlert {
@@ -71,8 +72,7 @@ export function AlertProvider({ children }: { children: React.ReactNode }) {
     const connect = () => {
       const token = getAccessToken();
       if (!token || closed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws/alerts?token=${encodeURIComponent(token)}`;
+      const url = wsUrl(`/ws/alerts?token=${encodeURIComponent(token)}`);
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
