@@ -24,3 +24,6 @@ agent/config.json
 # Credentials
 *firebase*.json
 *service-account*.json
+
+# Downloaded local binaries
+tools/

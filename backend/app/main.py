@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -112,6 +116,27 @@ def create_app() -> FastAPI:
             "model_device": snap["device_used"],
             "cuda_available": snap["gpu"]["cuda_available"],
         }
+
+    # Optional: serve built React SPA directly from FastAPI (ideal for single-port Cloudflare Tunnel)
+    if os.getenv("SERVE_FRONTEND_DIST", "").lower() in ("1", "true", "yes"):
+        dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+        assets_dir = dist_dir / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa(full_path: str):
+            if full_path.startswith(("api/", "ws/")):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = (dist_dir / full_path).resolve()
+            if full_path and candidate.is_file() and str(candidate).startswith(str(dist_dir.resolve())):
+                return FileResponse(str(candidate))
+            index_file = dist_dir / "index.html"
+            if index_file.exists():
+                return FileResponse(str(index_file))
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Frontend build not found. Run npm run build in frontend/.")
 
     return app
 
