@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: fireguard
       POSTGRES_USER: fireguard
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in docker/.env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,11 +24,15 @@ services:
         condition: service_healthy
     environment:
       APP_ENV: production
-      DATABASE_URL: postgresql+psycopg://fireguard:${POSTGRES_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}@postgres:5432/fireguard
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
-      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in .env}
+      DATABASE_URL: postgresql+psycopg://fireguard:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in docker/.env}@postgres:5432/fireguard
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in docker/.env}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in docker/.env}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
       MODEL_PATH: /app/models/fire/best.pt
+      MODEL_DEVICE: ${MODEL_DEVICE:-cpu}
+      ENABLE_ONVIF_DISCOVERY: "false"
+      ENABLE_LOCAL_WEBCAM_DISCOVERY: "false"
       ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
       ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
       FCM_ENABLED: ${FCM_ENABLED:-false}
@@ -44,7 +48,8 @@ services:
       - snapshots:/app/data/snapshots
       - backups:/app/data/backups
     ports:
-      - "8000:8000"
+      # Bound to localhost so only Nginx/Caddy exposes the API publicly
+      - "127.0.0.1:8000:8000"
 
   frontend:
     build:
@@ -54,7 +59,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "8080:80"
+      - "${FRONTEND_BIND:-127.0.0.1:8080}:80"
 
 volumes:
   pgdata:
