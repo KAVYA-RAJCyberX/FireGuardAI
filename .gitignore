@@ -1,0 +1,26 @@
+# Environment & local secrets
+.env
+data/.local_secrets.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/snapshots/
+data/backups/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Agent local config
+agent/config.json
+
+# Credentials
+*firebase*.json
+*service-account*.json

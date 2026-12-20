@@ -1,0 +1,14 @@
+{
+  "server_url": "http://127.0.0.1:8000",
+  "agent_api_key": "PASTE_KEY_FROM_DASHBOARD_AGENT_REGISTRATION",
+  "heartbeat_interval_seconds": 10,
+  "discovery_interval_seconds": 60,
+  "enable_local_webcam_discovery": true,
+  "local_webcam_max_index": 4,
+  "enable_onvif_discovery": true,
+  "enable_local_yolo": false,
+  "model_path": "../models/fire/best.pt",
+  "confidence_threshold": 0.45,
+  "inference_fps": 3.0,
+  "send_annotated_frames": true
+}
