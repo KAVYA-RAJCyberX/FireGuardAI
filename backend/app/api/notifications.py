@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import secrets
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,8 +40,8 @@ def list_notifications(
 
 
 @router.get("/service-status")
-def service_status(user: User = Depends(get_current_user)):
-    return notification_service.service_status()
+def service_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return notification_service.service_status(db=db, user_id=user.id)
 
 
 @router.post("/{notification_id}/read", response_model=GenericMessage)
@@ -62,6 +63,22 @@ def retry_notification(notification_id: int, user: User = Depends(get_current_us
     return NotificationOut.model_validate(updated, from_attributes=True)
 
 
+def _serialize_prefs(prefs: NotificationPreference) -> dict:
+    return {
+        "browser_alerts": prefs.browser_alerts,
+        "audible_alarm": prefs.audible_alarm,
+        "push_enabled": prefs.push_enabled,
+        "ntfy_enabled": prefs.ntfy_enabled,
+        "ntfy_server_url": prefs.ntfy_server_url or "https://ntfy.sh",
+        "ntfy_topic": prefs.ntfy_topic or "",
+        "email_enabled": prefs.email_enabled,
+        "email_address": prefs.email_address,
+        "alert_on_smoke": prefs.alert_on_smoke,
+        "save_snapshots": prefs.save_snapshots,
+        "alarm_muted": prefs.alarm_muted,
+    }
+
+
 @router.get("/preferences")
 def get_preferences(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     prefs = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
@@ -70,16 +87,7 @@ def get_preferences(user: User = Depends(get_current_user), db: Session = Depend
         db.add(prefs)
         db.commit()
         db.refresh(prefs)
-    return {
-        "browser_alerts": prefs.browser_alerts,
-        "audible_alarm": prefs.audible_alarm,
-        "push_enabled": prefs.push_enabled,
-        "email_enabled": prefs.email_enabled,
-        "email_address": prefs.email_address,
-        "alert_on_smoke": prefs.alert_on_smoke,
-        "save_snapshots": prefs.save_snapshots,
-        "alarm_muted": prefs.alarm_muted,
-    }
+    return _serialize_prefs(prefs)
 
 
 @router.put("/preferences")
@@ -92,20 +100,27 @@ def update_preferences(
     if not prefs:
         prefs = NotificationPreference(user_id=user.id, email_address=user.email)
         db.add(prefs)
-    for field_name, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "ntfy_server_url" in updates or "ntfy_topic" in updates:
+        raw_url = updates.get("ntfy_server_url", prefs.ntfy_server_url) or "https://ntfy.sh"
+        raw_topic = updates.get("ntfy_topic", prefs.ntfy_topic) or ""
+        try:
+            clean_url, clean_topic = notification_service.validate_ntfy_config(raw_url, raw_topic)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        updates["ntfy_server_url"] = clean_url
+        updates["ntfy_topic"] = clean_topic
+    for field_name, val in updates.items():
         setattr(prefs, field_name, val)
     db.commit()
     db.refresh(prefs)
-    return {
-        "browser_alerts": prefs.browser_alerts,
-        "audible_alarm": prefs.audible_alarm,
-        "push_enabled": prefs.push_enabled,
-        "email_enabled": prefs.email_enabled,
-        "email_address": prefs.email_address,
-        "alert_on_smoke": prefs.alert_on_smoke,
-        "save_snapshots": prefs.save_snapshots,
-        "alarm_muted": prefs.alarm_muted,
-    }
+    return _serialize_prefs(prefs)
+
+
+@router.post("/ntfy/generate-topic")
+def generate_ntfy_topic(user: User = Depends(get_current_user)):
+    """Generate an unpredictable private topic name for ntfy push subscriptions."""
+    return {"topic": f"fireguard-{secrets.token_hex(10)}"}
 
 
 @router.get("/devices")
@@ -169,7 +184,7 @@ def remove_device(device_id: int, user: User = Depends(get_current_user), db: Se
 
 @router.post("/test", response_model=NotificationOut)
 def send_test(
-    channel: str = Query(default="browser", pattern="^(browser|push_fcm|email)$"),
+    channel: str = Query(default="browser", pattern="^(browser|ntfy|push_fcm|email)$"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):

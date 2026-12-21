@@ -426,3 +426,71 @@ def test_20_persistence_audit_logs_and_backup(client):
     b = create_database_backup()
     assert b["status"] == "created"
     assert Path(b["path"]).exists()
+
+
+def test_ntfy_topic_validation_send_error_and_retry(client):
+    from unittest.mock import MagicMock, patch
+
+    # Re-login User A (previous session was revoked during disable/enable test)
+    r_a = client.post(
+        "/api/auth/login",
+        json={"email": "customer_a@example.com", "password": "UserPassword123!"},
+    )
+    assert r_a.status_code == 200
+    a_hdr = _auth(r_a.json()["access_token"])
+
+    # Invalid URL / topic rejected
+    assert client.put(
+        "/api/notifications/preferences",
+        headers=a_hdr,
+        json={"ntfy_server_url": "ftp://bad.host"},
+    ).status_code == 400
+    assert client.put(
+        "/api/notifications/preferences",
+        headers=a_hdr,
+        json={"ntfy_topic": "bad topic/with spaces!"},
+    ).status_code == 400
+
+    # Generate unpredictable topic & save preferences
+    gen = client.post("/api/notifications/ntfy/generate-topic", headers=a_hdr)
+    assert gen.status_code == 200
+    topic = gen.json()["topic"]
+    assert topic.startswith("fireguard-") and len(topic) >= 20
+
+    saved = client.put(
+        "/api/notifications/preferences",
+        headers=a_hdr,
+        json={"ntfy_enabled": True, "ntfy_server_url": "https://ntfy.sh/", "ntfy_topic": topic},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["ntfy_server_url"] == "https://ntfy.sh"
+    assert saved.json()["ntfy_topic"] == topic
+
+    svc = client.get("/api/notifications/service-status", headers=a_hdr).json()
+    assert svc["ntfy_push"]["status"] == "active"
+
+    # Mock ntfy POST: first fails (HTTP 502), then retry succeeds (HTTP 200)
+    mock_fail = MagicMock(ok=False, status_code=502, text="Bad Gateway")
+    mock_ok = MagicMock(ok=True, status_code=200, text='{"id":"abc"}')
+
+    with patch("app.services.notifications.requests.post", side_effect=[mock_fail, mock_ok]) as mock_post:
+        r_test = client.post("/api/notifications/test?channel=ntfy", headers=a_hdr)
+        assert r_test.status_code == 200
+        note = r_test.json()
+        assert note["channel"] == "ntfy"
+        assert note["status"] == "failed"
+        assert "502" in (note["last_error"] or "")
+
+        r_retry = client.post(f"/api/notifications/{note['id']}/retry", headers=a_hdr)
+        assert r_retry.status_code == 200
+        retried = r_retry.json()
+        assert retried["status"] == "sent"
+        assert retried["attempts"] == 2
+        assert retried["last_error"] is None
+
+        sent_url = mock_post.call_args.args[0]
+        sent_json = mock_post.call_args.kwargs["json"]
+        assert sent_url == "https://ntfy.sh/"
+        assert sent_json["topic"] == topic
+        assert sent_json["priority"] == 5
+        assert "fire" in sent_json["tags"] or "bell" in sent_json["tags"]

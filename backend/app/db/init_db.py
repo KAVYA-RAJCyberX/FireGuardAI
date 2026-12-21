@@ -6,7 +6,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -57,9 +57,30 @@ def provision_user_defaults(
         db.add(NotificationPreference(user_id=user.id, email_address=user.email))
 
 
+def _ensure_ntfy_columns() -> None:
+    """Idempotently add ntfy columns for pre-existing databases created before ntfy support."""
+    inspector = inspect(engine)
+    if "notification_preferences" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("notification_preferences")}
+    stmts = []
+    if "ntfy_enabled" not in existing:
+        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_enabled BOOLEAN NOT NULL DEFAULT 0")
+    if "ntfy_server_url" not in existing:
+        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_server_url VARCHAR(255) NOT NULL DEFAULT 'https://ntfy.sh'")
+    if "ntfy_topic" not in existing:
+        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_topic VARCHAR(160) NOT NULL DEFAULT ''")
+    if stmts:
+        with engine.begin() as conn:
+            for stmt in stmts:
+                conn.execute(text(stmt))
+        logger.info("Applied %d ntfy column upgrade(s) to notification_preferences.", len(stmts))
+
+
 def init_db(db: Session) -> None:
     """Create schema tables if missing and seed reference rows safely (idempotent)."""
     Base.metadata.create_all(bind=engine)
+    _ensure_ntfy_columns()
     settings = get_settings()
 
     # Roles

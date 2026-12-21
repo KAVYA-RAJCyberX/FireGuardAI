@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     fcm_project_id: str = ""
     fcm_service_account_path: str = ""
 
+    # ntfy Mobile Push (Instant, free, zero Firebase required)
+    ntfy_default_server_url: str = "https://ntfy.sh"
+    ntfy_access_token: str = ""
+
     # SMTP Email
     smtp_enabled: bool = False
     smtp_host: str = ""

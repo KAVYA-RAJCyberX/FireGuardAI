@@ -93,14 +93,45 @@ ws_manager = WebSocketManager()
 
 
 class NotificationService:
-    """Dispatches browser, FCM push, and email notifications with honest status reporting and retries."""
+    """Dispatches browser, ntfy push, FCM push, and email notifications with honest status reporting and retries."""
 
-    def service_status(self) -> Dict[str, Any]:
+    @staticmethod
+    def validate_ntfy_config(server_url: str, topic: str) -> tuple[str, str]:
+        import re
+
+        clean_url = (server_url or "").strip().rstrip("/")
+        if clean_url and not re.match(r"^https?://[^\s/]+", clean_url, re.IGNORECASE):
+            raise ValueError("ntfy server URL must start with http:// or https://")
+        clean_topic = (topic or "").strip()
+        if clean_topic and not re.match(r"^[A-Za-z0-9_-]{3,128}$", clean_topic):
+            raise ValueError("ntfy topic must be 3-128 characters using only letters, numbers, '-' or '_'.")
+        return clean_url or "https://ntfy.sh", clean_topic
+
+    def service_status(self, db: Optional[Session] = None, user_id: Optional[int] = None) -> Dict[str, Any]:
         s = get_settings()
         fcm_ready = bool(s.fcm_enabled and s.fcm_project_id and s.fcm_service_account_path and Path(s.fcm_service_account_path).exists())
         smtp_ready = bool(s.smtp_enabled and s.smtp_host)
+
+        ntfy_enabled = False
+        ntfy_configured = False
+        ntfy_note = "Free Android & iOS push (no Firebase needed). Generate a secret topic below, subscribe in the ntfy app, and save."
+        if db is not None and user_id is not None:
+            prefs = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user_id))
+            if prefs and prefs.ntfy_enabled and prefs.ntfy_topic.strip():
+                ntfy_enabled = True
+                ntfy_configured = True
+                ntfy_note = f"Sending urgent alerts to {prefs.ntfy_server_url.rstrip('/')}/{prefs.ntfy_topic[:10]}..."
+            elif prefs and prefs.ntfy_topic.strip():
+                ntfy_note = "Topic saved — enable 'ntfy mobile push' in Alert Preferences to activate."
+
         return {
             "browser_ws": {"configured": True, "status": "active"},
+            "ntfy_push": {
+                "enabled": ntfy_enabled,
+                "configured": ntfy_configured,
+                "status": "active" if ntfy_configured else "unconfigured",
+                "note": ntfy_note,
+            },
             "fcm_push": {
                 "enabled": s.fcm_enabled,
                 "configured": fcm_ready,
@@ -178,7 +209,31 @@ class NotificationService:
         db.add(browser_note)
         created.append(browser_note)
 
-        # 2. Push notifications (FCM)
+        # 2. ntfy instant mobile push (free, Android & iOS, zero Firebase needed)
+        ntfy_allowed = (
+            (perms is None or perms.push_notifications)
+            and prefs is not None
+            and prefs.ntfy_enabled
+            and bool(prefs.ntfy_topic.strip())
+        )
+        if ntfy_allowed:
+            server_url = (prefs.ntfy_server_url or get_settings().ntfy_default_server_url or "https://ntfy.sh").rstrip("/")
+            topic = prefs.ntfy_topic.strip()
+            ntfy_note = Notification(
+                owner_id=user.id,
+                event_id=event.id,
+                channel="ntfy",
+                recipient=f"{server_url}/{topic}",
+                title=title,
+                body=body,
+                status="queued",
+            )
+            db.add(ntfy_note)
+            db.flush()
+            self._send_ntfy(ntfy_note, server_url, topic, event.id, urgent=True)
+            created.append(ntfy_note)
+
+        # 3. Push notifications (FCM)
         push_allowed = (perms is None or perms.push_notifications) and (prefs is None or prefs.push_enabled)
         if push_allowed:
             tokens = db.scalars(
@@ -287,6 +342,31 @@ class NotificationService:
                 include_admins=False,
             )
             return note
+        if channel == "ntfy":
+            prefs = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
+            server_url = (
+                (prefs.ntfy_server_url if prefs and prefs.ntfy_server_url else get_settings().ntfy_default_server_url)
+                or "https://ntfy.sh"
+            ).rstrip("/")
+            topic = (prefs.ntfy_topic if prefs else "").strip()
+            note = Notification(
+                owner_id=user.id,
+                channel="ntfy",
+                recipient=f"{server_url}/{topic}" if topic else "no-ntfy-topic",
+                title=title,
+                body=body,
+                status="queued",
+            )
+            db.add(note)
+            db.flush()
+            if not topic:
+                note.status = "skipped_unconfigured"
+                note.last_error = "No ntfy topic configured. Generate and save a secret topic first."
+            else:
+                self._send_ntfy(note, server_url, topic, None, urgent=True)
+            db.commit()
+            db.refresh(note)
+            return note
         if channel == "push_fcm":
             dt = db.scalar(
                 select(DeviceToken).where(DeviceToken.user_id == user.id, DeviceToken.is_active.is_(True))
@@ -326,6 +406,60 @@ class NotificationService:
         db.commit()
         db.refresh(note)
         return note
+
+    def _send_ntfy(
+        self,
+        note: Notification,
+        server_url: str,
+        topic: str,
+        event_id: Optional[int],
+        urgent: bool = True,
+    ) -> None:
+        s = get_settings()
+        try:
+            clean_url, clean_topic = self.validate_ntfy_config(server_url, topic)
+        except ValueError as exc:
+            note.status = "failed"
+            note.last_error = str(exc)
+            return
+        if not clean_topic:
+            note.status = "skipped_unconfigured"
+            note.last_error = "ntfy topic is not configured."
+            return
+
+        note.attempts += 1
+        headers = {"Content-Type": "application/json"}
+        if s.ntfy_access_token:
+            headers["Authorization"] = f"Bearer {s.ntfy_access_token}"
+
+        payload: Dict[str, Any] = {
+            "topic": clean_topic,
+            "title": note.title,
+            "message": note.body,
+            "priority": 5 if urgent else 3,
+            "tags": ["rotating_light", "fire"] if event_id is not None else ["bell", "white_check_mark"],
+        }
+        if s.frontend_url and s.frontend_url.startswith(("http://", "https://")):
+            payload["click"] = f"{s.frontend_url.rstrip('/')}/app/live"
+
+        try:
+            resp = requests.post(
+                f"{clean_url}/",
+                headers=headers,
+                json=payload,
+                timeout=10,
+            )
+            if resp.ok:
+                note.status = "sent"
+                note.sent_at = datetime.now(timezone.utc)
+                note.last_error = None
+            else:
+                note.status = "failed"
+                note.last_error = f"ntfy HTTP {resp.status_code}: {resp.text[:250]}"
+        except Exception as exc:
+            note.status = "failed"
+            note.last_error = str(exc)[:400]
+            logger.warning("ntfy push failed for notification %s: %s", note.id, note.last_error)
 
     def _send_fcm(
         self,
@@ -424,6 +558,19 @@ class NotificationService:
             return note
         if note.channel == "email":
             self._send_email(note, note.recipient)
+        elif note.channel == "ntfy":
+            prefs = db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == note.owner_id))
+            if prefs and prefs.ntfy_topic.strip():
+                self._send_ntfy(
+                    note,
+                    prefs.ntfy_server_url or get_settings().ntfy_default_server_url or "https://ntfy.sh",
+                    prefs.ntfy_topic.strip(),
+                    note.event_id,
+                    urgent=True,
+                )
+            else:
+                note.status = "skipped_unconfigured"
+                note.last_error = "No ntfy topic configured for this account."
         elif note.channel == "push_fcm":
             dt = db.scalar(
                 select(DeviceToken).where(DeviceToken.user_id == note.owner_id, DeviceToken.is_active.is_(True))

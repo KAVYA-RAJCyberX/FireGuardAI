@@ -278,6 +278,9 @@ class NotificationPreferenceUpdate(BaseModel):
     browser_alerts: Optional[bool] = None
     audible_alarm: Optional[bool] = None
     push_enabled: Optional[bool] = None
+    ntfy_enabled: Optional[bool] = None
+    ntfy_server_url: Optional[str] = Field(default=None, max_length=255)
+    ntfy_topic: Optional[str] = Field(default=None, max_length=160)
     email_enabled: Optional[bool] = None
     email_address: Optional[str] = Field(default=None, max_length=255)
     alert_on_smoke: Optional[bool] = None
