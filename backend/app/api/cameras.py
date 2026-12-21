@@ -357,16 +357,25 @@ async def stream_mjpeg(camera_id: int, token: str = Query(...)):
         db.close()
 
     async def _gen():
+        last_seq = -2
+        last_sent = 0.0
         try:
             while True:
-                jpg = camera_manager.get_frame(cam_id, cam_name, cam_status)
-                yield (
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n"
-                    b"Content-Length: " + str(len(jpg)).encode() + b"\r\n\r\n"
-                    + jpg + b"\r\n"
-                )
-                await asyncio.sleep(0.12)
+                jpg, seq = camera_manager.get_frame_with_seq(cam_id, cam_name, cam_status)
+                now = asyncio.get_running_loop().time()
+                # Send immediately when a new frame arrives (or every 1.5s as keepalive)
+                if seq != last_seq or (now - last_sent) >= 1.5:
+                    last_seq = seq
+                    last_sent = now
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Content-Length: " + str(len(jpg)).encode() + b"\r\n\r\n"
+                        + jpg + b"\r\n"
+                    )
+                    await asyncio.sleep(0.03)
+                else:
+                    await asyncio.sleep(0.02)
         except asyncio.CancelledError:
             return
 

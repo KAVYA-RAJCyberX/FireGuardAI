@@ -187,7 +187,13 @@ class CameraWorker:
         self._thread: Optional[threading.Thread] = None
         self._frame_lock = threading.Lock()
         self._latest_jpeg: bytes = make_placeholder_frame(camera_name, "connecting")
+        self._frame_seq: int = 0
         self._latest_detections: List[Dict[str, Any]] = []
+        self._infer_lock = threading.Lock()
+        self._infer_in_flight: bool = False
+        self._last_detections: List[DetectionBox] = []
+        self._last_det_state: str = "clear"
+        self._last_infer_ok: bool = False
         self._status: str = "connecting"
         self._ai_active: bool = False
         self._last_error: Optional[str] = None
@@ -216,9 +222,55 @@ class CameraWorker:
         with self._frame_lock:
             return self._latest_jpeg
 
+    def get_latest_jpeg_with_seq(self) -> tuple[bytes, int]:
+        with self._frame_lock:
+            return self._latest_jpeg, self._frame_seq
+
+    def _run_async_inference(self, frame: np.ndarray, params: Dict[str, Any]) -> None:
+        """Execute YOLO26 inference off the capture thread so live streaming stays smooth."""
+        try:
+            if not yolo_engine.ensure_loaded():
+                self._ai_active = False
+                return
+            res = yolo_engine.infer(frame, conf_override=params["conf_override"])
+            detections = res.detections
+            with self._infer_lock:
+                cur_state = self._last_det_state
+            annotated = yolo_engine.annotate_frame(
+                frame=frame,
+                detections=detections,
+                camera_name=self.camera_name,
+                ai_active=True,
+                detection_state=cur_state,
+                timestamp=res.timestamp,
+            )
+            new_state = event_manager.process_detections(
+                camera_id=self.camera_id,
+                owner_id=self.owner_id,
+                camera_name=self.camera_name,
+                camera_location=self.camera_location,
+                alarm_muted=bool(params["alarm_muted"]),
+                detections=detections,
+                annotated_frame=annotated,
+                model_name=res.model_name,
+                alert_classes_override=params["alert_classes"],
+            )
+            with self._infer_lock:
+                self._last_detections = detections
+                self._last_det_state = new_state
+                self._last_infer_ok = True
+            self._ai_active = True
+        except Exception as exc:
+            logger.warning("Inference error on camera %s: %s", self.camera_id, exc)
+            self._ai_active = False
+        finally:
+            with self._infer_lock:
+                self._infer_in_flight = False
+
     def inject_agent_frame(self, jpeg_bytes: bytes, detections: List[Dict[str, Any]]) -> None:
         with self._frame_lock:
             self._latest_jpeg = jpeg_bytes
+            self._frame_seq += 1
             self._latest_detections = detections
             self._last_frame_at = datetime.now(timezone.utc)
             self._status = "connected"
@@ -375,70 +427,63 @@ class CameraWorker:
                     consecutive_read_failures = 0
                     self._last_frame_at = datetime.now(timezone.utc)
 
-                    # Resize very large frames to cap memory/CPU load while keeping clarity
+                    # Resize very large frames to cap memory/CPU/bandwidth while keeping clarity
                     fh, fw = frame.shape[:2]
-                    if fw > 1280:
-                        scale = 1280.0 / fw
-                        frame = cv2.resize(frame, (1280, int(fh * scale)))
+                    if fw > 960:
+                        scale = 960.0 / fw
+                        frame = cv2.resize(frame, (960, int(fh * scale)), interpolation=cv2.INTER_AREA)
 
                     fps = float(params["target_fps"] or yolo_engine.config.inference_fps or 5.0)
                     interval = 1.0 / max(0.5, min(fps, 30.0))
                     now_mono = time.monotonic()
-                    did_infer = False
 
+                    # Run YOLO26 inference asynchronously so live video capture never stalls or buffers
                     if params["fire_detection_enabled"] and (now_mono - last_infer_mono) >= interval:
-                        last_infer_mono = now_mono
-                        if yolo_engine.ensure_loaded():
-                            try:
-                                res = yolo_engine.infer(frame, conf_override=params["conf_override"])
-                                last_detections = res.detections
-                                did_infer = True
-                                self._ai_active = True
-                                annotated = yolo_engine.annotate_frame(
-                                    frame=frame,
-                                    detections=last_detections,
-                                    camera_name=self.camera_name,
-                                    ai_active=True,
-                                    detection_state=last_det_state,
-                                    timestamp=res.timestamp,
-                                )
-                                last_det_state = event_manager.process_detections(
-                                    camera_id=self.camera_id,
-                                    owner_id=self.owner_id,
-                                    camera_name=self.camera_name,
-                                    camera_location=self.camera_location,
-                                    alarm_muted=bool(params["alarm_muted"]),
-                                    detections=last_detections,
-                                    annotated_frame=annotated,
-                                    model_name=res.model_name,
-                                    alert_classes_override=params["alert_classes"],
-                                )
-                            except Exception as exc:
-                                logger.warning("Inference error on camera %s: %s", self.camera_id, exc)
-                                self._ai_active = False
-                        else:
-                            self._ai_active = False
+                        with self._infer_lock:
+                            busy = self._infer_in_flight
+                            if not busy:
+                                self._infer_in_flight = True
+                                last_infer_mono = now_mono
+                        if not busy:
+                            frame_copy = frame.copy()
+                            threading.Thread(
+                                target=self._run_async_inference,
+                                args=(frame_copy, params),
+                                name=f"cam-infer-{self.camera_id}",
+                                daemon=True,
+                            ).start()
+                    elif not params["fire_detection_enabled"]:
+                        self._ai_active = False
+
+                    with self._infer_lock:
+                        cur_detections = list(self._last_detections)
+                        cur_det_state = self._last_det_state
+                        did_infer = self._last_infer_ok
+                        if did_infer:
+                            self._last_infer_ok = False
 
                     display_frame = yolo_engine.annotate_frame(
                         frame=frame,
-                        detections=last_detections,
+                        detections=cur_detections,
                         camera_name=self.camera_name,
                         ai_active=self._ai_active,
-                        detection_state=last_det_state,
+                        detection_state=cur_det_state,
                         timestamp=self._last_frame_at,
                     )
-                    ok_enc, buf = cv2.imencode(".jpg", display_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+                    ok_enc, buf = cv2.imencode(".jpg", display_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
                     if ok_enc:
                         with self._frame_lock:
                             self._latest_jpeg = buf.tobytes()
-                            self._latest_detections = [d.to_dict() for d in last_detections]
+                            self._frame_seq += 1
+                            self._latest_detections = [d.to_dict() for d in cur_detections]
 
                     if did_infer and (now_mono - last_status_db_sync) >= 5.0:
                         last_status_db_sync = now_mono
                         self._update_db_status("connected", self._ai_active, None, inferred=True)
 
-                    # Gentle pacing to avoid pegging a CPU core
-                    time.sleep(0.02)
+                    # Only pace looping test video files; live RTSP/webcams pace naturally on cap.read()
+                    if params["camera_type"] == "video_file":
+                        time.sleep(0.03)
 
             except Exception as exc:
                 safe_err = mask_stream_url(str(exc))
@@ -519,6 +564,15 @@ class CameraManager:
         if worker:
             return worker.get_latest_jpeg()
         return make_placeholder_frame(camera_name, status, "Start monitoring to view live video feed.")
+
+    def get_frame_with_seq(
+        self, camera_id: int, camera_name: str = "Camera", status: str = "disconnected"
+    ) -> tuple[bytes, int]:
+        with self._lock:
+            worker = self._workers.get(camera_id)
+        if worker:
+            return worker.get_latest_jpeg_with_seq()
+        return make_placeholder_frame(camera_name, status, "Start monitoring to view live video feed."), -1
 
     def ingest_agent_frame(self, camera_id: int, owner_id: int, camera_name: str, camera_location: str, jpeg_bytes: bytes, detections: List[Dict[str, Any]]) -> None:
         with self._lock:
