@@ -29,6 +29,7 @@ export interface User {
   company_name: string;
   role: 'admin' | 'user' | string;
   status: 'active' | 'suspended' | 'disabled' | 'locked' | string;
+  email_verified?: boolean;
   last_login_at: string | null;
   created_at: string;
   camera_limit: CameraLimit | null;

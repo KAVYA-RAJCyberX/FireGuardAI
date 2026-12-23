@@ -1,0 +1,55 @@
+# Isolated Staging Environment (runs alongside or separately from production on port 8081)
+services:
+  postgres-staging:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fireguard_staging
+      POSTGRES_USER: fireguard_staging
+      POSTGRES_PASSWORD: ${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}
+    volumes:
+      - pgdata_staging:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fireguard_staging -d fireguard_staging"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend-staging:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      postgres-staging:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      DATABASE_URL: postgresql+psycopg://fireguard_staging:${STAGING_POSTGRES_PASSWORD}@postgres-staging:5432/fireguard_staging
+      JWT_SECRET_KEY: ${STAGING_JWT_SECRET_KEY:?Set STAGING_JWT_SECRET_KEY}
+      CREDENTIAL_ENCRYPTION_KEY: ${STAGING_ENCRYPTION_KEY:?Set STAGING_ENCRYPTION_KEY}
+      CORS_ORIGINS: ${STAGING_CORS_ORIGINS:-http://localhost:8081}
+      FRONTEND_URL: ${STAGING_FRONTEND_URL:-http://localhost:8081}
+      MODEL_PATH: /app/models/fire/best.pt
+      MODEL_DEVICE: cpu
+    volumes:
+      - ../models:/app/models:ro
+      - snapshots_staging:/app/data/snapshots
+      - backups_staging:/app/data/backups
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  frontend-staging:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      - backend-staging
+    ports:
+      - "127.0.0.1:8081:80"
+
+volumes:
+  pgdata_staging:
+  snapshots_staging:
+  backups_staging:

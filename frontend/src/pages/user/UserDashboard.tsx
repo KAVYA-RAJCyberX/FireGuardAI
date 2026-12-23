@@ -1,9 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, Cpu, Flame, MonitorPlay, Wifi, WifiOff } from 'lucide-react';
+import { BarChart3, Camera, Cpu, Flame, MonitorPlay, Wifi, WifiOff } from 'lucide-react';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAlerts } from '../../contexts/AlertContext';
 import { apiFetch, formatDateTime } from '../../lib/api';
+
+interface AnalyticsSummary {
+  window_days: number;
+  total_events: number;
+  acknowledged_events: number;
+  avg_confidence: number;
+  daily_events: Array<{ date: string; count: number }>;
+  by_camera: Array<{ camera: string; count: number }>;
+}
 
 interface DashboardData {
   stats: {
@@ -30,10 +39,12 @@ interface DashboardData {
 
 export function UserDashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const { lastCameraUpdate } = useAlerts();
 
   useEffect(() => {
     apiFetch<DashboardData>('/api/user/dashboard').then(setData).catch(() => {});
+    apiFetch<AnalyticsSummary>('/api/analytics/summary?days=7').then(setAnalytics).catch(() => {});
   }, [lastCameraUpdate]);
 
   const stats = data?.stats;
@@ -71,6 +82,39 @@ export function UserDashboard() {
           </div>
         ))}
       </div>
+
+      {/* 7-Day Detection Analytics */}
+      {analytics && (
+        <div className="card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-navy-900" />
+              <h2 className="font-bold text-slate-900">7-Day Detection Analytics</h2>
+            </div>
+            <div className="text-xs text-slate-500">
+              Total: <strong>{analytics.total_events}</strong> · Acknowledged: <strong>{analytics.acknowledged_events}</strong> · Avg confidence: <strong>{(analytics.avg_confidence * 100).toFixed(1)}%</strong>
+            </div>
+          </div>
+          <div className="grid grid-cols-7 gap-2 items-end h-24 pt-2">
+            {analytics.daily_events.map((d) => {
+              const maxVal = Math.max(1, ...analytics.daily_events.map((x) => x.count));
+              const pct = Math.round((d.count / maxVal) * 100);
+              return (
+                <div key={d.date} className="flex flex-col items-center gap-1 h-full justify-end">
+                  <div className="text-[10px] font-semibold text-slate-600">{d.count}</div>
+                  <div className="w-full max-w-[36px] bg-slate-100 rounded-t h-14 flex items-end overflow-hidden">
+                    <div
+                      className="w-full bg-red-600 rounded-t transition-all"
+                      style={{ height: `${d.count > 0 ? Math.max(12, pct) : 0}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-slate-400">{d.date.slice(5)}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="card overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">

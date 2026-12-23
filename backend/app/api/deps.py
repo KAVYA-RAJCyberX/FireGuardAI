@@ -37,6 +37,7 @@ def serialize_user(db: Session, user: User) -> UserOut:
         company_name=user.company_name,
         role=role.name if role else "user",
         status=user.status,
+        email_verified=bool(user.email_verified),
         last_login_at=user.last_login_at,
         created_at=user.created_at,
         camera_limit=CameraLimitOut.model_validate(user.camera_limit) if user.camera_limit else None,

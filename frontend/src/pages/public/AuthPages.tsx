@@ -278,3 +278,41 @@ export function ResetPasswordPage() {
     </AuthShell>
   );
 }
+
+export function VerifyEmailPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [token, setToken] = useState(params.get('token') || '');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const res = await apiFetch<{ message: string }>(
+        '/api/auth/verify-email',
+        { method: 'POST', body: JSON.stringify({ token }) },
+        false,
+      );
+      setMsg(res.message);
+      setTimeout(() => navigate('/app/settings'), 1200);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed');
+    }
+  };
+
+  return (
+    <AuthShell title="Verify Your Email" subtitle="Confirm your email address using the verification token">
+      {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+      {msg && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{msg}</div>}
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div>
+          <label className="label">Verification Token</label>
+          <input className="input font-mono text-xs" required value={token} onChange={(e) => setToken(e.target.value)} />
+        </div>
+        <button className="btn-navy w-full py-2.5">Verify Email</button>
+      </form>
+    </AuthShell>
+  );
+}

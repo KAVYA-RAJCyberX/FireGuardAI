@@ -11,7 +11,7 @@ from typing import Deque, Dict, List
 
 
 # Redact credentials inside RTSP/HTTP URLs and common secret key-value patterns
-_URL_CRED_RE = re.compile(r"((?:rtsp|rtsps|http|https|onvif)://)([^:/@\s]+):([^@\s]+)@", re.IGNORECASE)
+_URL_CRED_RE = re.compile(r"((?:rtsp|rtsps|http|https|onvif)://)([^:/@\s]+):([^\s/]+)@", re.IGNORECASE)
 _SECRET_KV_RE = re.compile(
     r"(?i)(password|passwd|secret|token|authorization|api[_-]?key|smtp_password)\s*([=:])\s*([^\s,'\";&}]+)"
 )

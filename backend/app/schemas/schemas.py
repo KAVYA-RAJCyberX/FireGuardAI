@@ -42,6 +42,14 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=10)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(min_length=8, max_length=128)
@@ -96,6 +104,7 @@ class UserOut(BaseModel):
     company_name: str
     role: str
     status: str
+    email_verified: bool = False
     last_login_at: Optional[datetime] = None
     created_at: datetime
     camera_limit: Optional[CameraLimitOut] = None

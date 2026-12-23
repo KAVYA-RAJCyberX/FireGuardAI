@@ -170,7 +170,7 @@ def mask_stream_url(url: Optional[str]) -> str:
         return ""
     import re
     return re.sub(
-        r"((?:rtsp|rtsps|http|https|onvif)://)([^:/@\s]+):([^@\s]+)@",
+        r"((?:rtsp|rtsps|http|https|onvif)://)([^:/@\s]+):([^\s/]+)@",
         r"\1***:***@",
         url,
         flags=re.IGNORECASE,

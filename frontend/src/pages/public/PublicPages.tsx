@@ -112,8 +112,16 @@ export function LandingPage() {
         </div>
       </section>
 
-      <footer className="mt-auto bg-navy-950 text-slate-400 py-8 px-4 text-center text-xs border-t border-navy-800">
-        FireGuard AI — Commercial CCTV Fire Detection Platform. Model confidence scores indicate prediction likelihood and are not guaranteed detection accuracy.
+      <footer className="mt-auto bg-navy-950 text-slate-400 py-8 px-4 text-center text-xs border-t border-navy-800 space-y-2">
+        <div>
+          FireGuard AI — Commercial CCTV Fire Detection Platform. Model confidence scores indicate prediction likelihood and are not guaranteed detection accuracy.
+        </div>
+        <div className="flex items-center justify-center gap-4">
+          <Link to="/features" className="hover:text-white">Features</Link>
+          <Link to="/pricing" className="hover:text-white">Pricing</Link>
+          <Link to="/privacy" className="hover:text-white">Privacy Policy</Link>
+          <Link to="/terms" className="hover:text-white">Terms of Service</Link>
+        </div>
       </footer>
     </div>
   );
@@ -232,6 +240,62 @@ export function PricingPage() {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function PrivacyPolicyPage() {
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <PublicNav />
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-5 text-sm text-slate-700 leading-relaxed">
+        <h1 className="text-3xl font-extrabold text-slate-900">Privacy Policy</h1>
+        <p className="text-xs text-slate-500">Effective Date: December 2026</p>
+        <section className="card p-6 space-y-3">
+          <h2 className="font-bold text-slate-900">1. Data We Collect</h2>
+          <p>FireGuard AI collects account information (name, email, company name), camera connection metadata, Fernet-encrypted camera stream credentials, detection event logs, evidence snapshots (when enabled), and notification delivery logs.</p>
+          <h2 className="font-bold text-slate-900">2. Credential &amp; Tenant Isolation</h2>
+          <p>Camera usernames, passwords, and stream URLs are encrypted at rest using Fernet symmetric encryption and are never exposed in API responses, browser URLs, or logs. Each customer account is isolated at the database and API layer.</p>
+          <h2 className="font-bold text-slate-900">3. Data Retention &amp; Deletion</h2>
+          <p>You may permanently delete your account and all associated cameras, events, notifications, and snapshot files at any time from <strong>Account Settings → Delete Account</strong>.</p>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+export function TermsPage() {
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      <PublicNav />
+      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-5 text-sm text-slate-700 leading-relaxed">
+        <h1 className="text-3xl font-extrabold text-slate-900">Terms of Service</h1>
+        <p className="text-xs text-slate-500">Effective Date: December 2026</p>
+        <section className="card p-6 space-y-3">
+          <h2 className="font-bold text-slate-900">1. Authorized Camera Use</h2>
+          <p>You may only connect cameras and local networks that you own or are explicitly authorized to monitor. You are responsible for complying with local CCTV, privacy, and workplace signage laws.</p>
+          <h2 className="font-bold text-slate-900">2. AI Detection Disclaimer</h2>
+          <p>FireGuard AI provides automated computer-vision assistance using YOLO26. Model confidence scores are not guaranteed detection accuracy, and delivered notifications do not replace certified UL/EN life-safety fire alarm panels or human emergency response.</p>
+          <h2 className="font-bold text-slate-900">3. Account Quotas &amp; Suspension</h2>
+          <p>Administrators manage camera limits and module permissions per account. Suspended or disabled accounts cannot run live monitoring or access protected APIs.</p>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+export function NotFoundPage() {
+  return (
+    <div className="min-h-screen bg-navy-950 text-white flex flex-col">
+      <PublicNav />
+      <main className="flex-1 flex items-center justify-center p-6">
+        <div className="text-center space-y-4 max-w-md">
+          <div className="text-6xl font-extrabold text-red-500">404</div>
+          <h1 className="text-2xl font-bold">Page Not Found</h1>
+          <p className="text-sm text-slate-400">The requested route does not exist or has been moved.</p>
+          <Link to="/" className="btn-primary inline-flex">Return Home</Link>
+        </div>
+      </main>
     </div>
   );
 }

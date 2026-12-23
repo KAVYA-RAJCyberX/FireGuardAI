@@ -24,7 +24,7 @@ from app.core.security import (
 )
 from app.db.database import get_db
 from app.db.init_db import provision_user_defaults
-from app.db.models import ApplicationSetting, PasswordResetToken, RefreshToken, Role, User
+from app.db.models import ApplicationSetting, EmailVerificationToken, PasswordResetToken, RefreshToken, Role, User
 from app.schemas.schemas import (
     ForgotPasswordRequest,
     GenericMessage,
@@ -34,6 +34,7 @@ from app.schemas.schemas import (
     SetupAdminRequest,
     TokenResponse,
     UserRegisterRequest,
+    VerifyEmailRequest,
 )
 from app.services.system_ops import log_admin_action
 
@@ -123,6 +124,7 @@ def setup_initial_admin(payload: SetupAdminRequest, request: Request, db: Sessio
         company_name="FireGuard AI Platform",
         password_hash=hash_password(payload.password),
         status="active",
+        email_verified=True,
     )
     db.add(admin_user)
     db.flush()
@@ -161,6 +163,7 @@ def register(payload: UserRegisterRequest, request: Request, db: Session = Depen
         company_name=payload.company_name.strip(),
         password_hash=hash_password(payload.password),
         status="active",
+        email_verified=False,
     )
     db.add(user)
     db.flush()
@@ -407,3 +410,66 @@ def reset_password(payload: ResetPasswordRequest, request: Request, db: Session 
 @router.get("/me")
 def get_me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return serialize_user(db, user)
+
+
+@router.post("/send-verification", response_model=GenericMessage)
+def send_email_verification(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _ensure_rate_limit(request, "verify_email")
+    if user.email_verified:
+        return GenericMessage(message="Email is already verified.")
+    s = get_settings()
+    raw_token = generate_opaque_token(32)
+    db.add(
+        EmailVerificationToken(
+            user_id=user.id,
+            token_hash=hash_token(raw_token),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        )
+    )
+    db.commit()
+
+    dev_detail = None
+    if s.smtp_enabled and s.smtp_host:
+        try:
+            from app.services.notifications import notification_service
+            from app.db.models import Notification
+            verify_link = f"{s.frontend_url.rstrip('/')}/verify-email?token={raw_token}"
+            n = Notification(
+                owner_id=user.id,
+                channel="email",
+                recipient=user.email,
+                title="FireGuard AI — Verify Your Email",
+                body=f"Verify your email address by opening:\n{verify_link}",
+                status="queued",
+            )
+            db.add(n)
+            db.flush()
+            notification_service._send_email(n, user.email)
+            db.commit()
+        except Exception:
+            logger.warning("Verification email failed for %s", user.email)
+    elif s.app_env.lower() != "production":
+        dev_detail = {
+            "note": "SMTP is not configured; returning verification token only because APP_ENV != production.",
+            "verification_token": raw_token,
+        }
+
+    return GenericMessage(message="Verification email prepared.", detail=dev_detail)
+
+
+@router.post("/verify-email", response_model=GenericMessage)
+def verify_email(payload: VerifyEmailRequest, request: Request, db: Session = Depends(get_db)):
+    _ensure_rate_limit(request, "verify_email")
+    tok = db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.token_hash == hash_token(payload.token.strip())))
+    if not tok or tok.used:
+        raise HTTPException(status_code=400, detail="Invalid or already used verification token.")
+    exp = tok.expires_at if tok.expires_at.tzinfo else tok.expires_at.replace(tzinfo=timezone.utc)
+    if exp <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Verification token has expired.")
+    user = db.get(User, tok.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user.email_verified = True
+    tok.used = True
+    db.commit()
+    return GenericMessage(message="Email verified successfully.")

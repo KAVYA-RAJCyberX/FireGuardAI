@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, serialize_user
+from app.core.config import get_settings
 from app.core.security import hash_password, validate_password_strength, verify_password
 from app.db.database import get_db
-from app.db.models import Camera, DetectionEvent, User, UserCameraLimit
-from app.schemas.schemas import ChangePasswordRequest, GenericMessage, ProfileUpdateRequest
+from app.db.models import Camera, DetectionEvent, RefreshToken, Role, User, UserCameraLimit
+from app.schemas.schemas import ChangePasswordRequest, DeleteAccountRequest, GenericMessage, ProfileUpdateRequest
+from app.services.camera_manager import camera_manager
 
 router = APIRouter(prefix="/api/user", tags=["User"])
 
@@ -88,3 +92,44 @@ def change_password(payload: ChangePasswordRequest, user: User = Depends(get_cur
     user.password_hash = hash_password(payload.new_password)
     db.commit()
     return GenericMessage(message="Password updated successfully.")
+
+
+@router.delete("/account", response_model=GenericMessage)
+def delete_own_account(
+    payload: DeleteAccountRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Allow users to permanently delete their own account, cameras, events, notifications, and snapshots."""
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Incorrect password. Account deletion aborted.")
+
+    role = db.get(Role, user.role_id)
+    if role and role.name == "admin":
+        admin_count = db.scalar(select(func.count(User.id)).where(User.role_id == role.id)) or 0
+        if admin_count <= 1:
+            raise HTTPException(status_code=400, detail="Cannot delete the sole platform administrator account.")
+
+    # Stop any running camera workers and remove user's snapshot files from disk
+    camera_manager.stop_user_cameras(user.id)
+    snap_dir = Path(get_settings().snapshot_dir)
+    snaps = db.scalars(
+        select(DetectionEvent.snapshot_filename).where(
+            DetectionEvent.owner_id == user.id,
+            DetectionEvent.snapshot_filename.is_not(None),
+        )
+    ).all()
+    for fname in snaps:
+        if fname:
+            try:
+                (snap_dir / Path(fname).name).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    # Revoke refresh tokens & delete user (cascades cameras, events, notifications, tokens, prefs)
+    rts = db.scalars(select(RefreshToken).where(RefreshToken.user_id == user.id)).all()
+    for rt in rts:
+        db.delete(rt)
+    db.delete(user)
+    db.commit()
+    return GenericMessage(message="Your account and all associated data have been permanently deleted.")

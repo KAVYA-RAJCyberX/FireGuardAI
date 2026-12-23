@@ -58,23 +58,27 @@ def provision_user_defaults(
 
 
 def _ensure_ntfy_columns() -> None:
-    """Idempotently add ntfy columns for pre-existing databases created before ntfy support."""
+    """Idempotently add columns for pre-existing databases."""
     inspector = inspect(engine)
-    if "notification_preferences" not in inspector.get_table_names():
-        return
-    existing = {col["name"] for col in inspector.get_columns("notification_preferences")}
+    tables = set(inspector.get_table_names())
     stmts = []
-    if "ntfy_enabled" not in existing:
-        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_enabled BOOLEAN NOT NULL DEFAULT 0")
-    if "ntfy_server_url" not in existing:
-        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_server_url VARCHAR(255) NOT NULL DEFAULT 'https://ntfy.sh'")
-    if "ntfy_topic" not in existing:
-        stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_topic VARCHAR(160) NOT NULL DEFAULT ''")
+    if "notification_preferences" in tables:
+        existing = {col["name"] for col in inspector.get_columns("notification_preferences")}
+        if "ntfy_enabled" not in existing:
+            stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_enabled BOOLEAN NOT NULL DEFAULT 0")
+        if "ntfy_server_url" not in existing:
+            stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_server_url VARCHAR(255) NOT NULL DEFAULT 'https://ntfy.sh'")
+        if "ntfy_topic" not in existing:
+            stmts.append("ALTER TABLE notification_preferences ADD COLUMN ntfy_topic VARCHAR(160) NOT NULL DEFAULT ''")
+    if "users" in tables:
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "email_verified" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0")
     if stmts:
         with engine.begin() as conn:
             for stmt in stmts:
                 conn.execute(text(stmt))
-        logger.info("Applied %d ntfy column upgrade(s) to notification_preferences.", len(stmts))
+        logger.info("Applied %d schema column upgrade(s).", len(stmts))
 
 
 def init_db(db: Session) -> None:
@@ -135,6 +139,7 @@ def init_db(db: Session) -> None:
                 company_name="FireGuard AI Platform",
                 password_hash=hash_password(settings.admin_bootstrap_password),
                 status="active",
+                email_verified=True,
             )
             db.add(admin_user)
             db.flush()

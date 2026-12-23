@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CreditCard, KeyRound, ShieldCheck } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Check, CreditCard, KeyRound, MailCheck, ShieldCheck, Trash2 } from 'lucide-react';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../contexts/AuthContext';
-import { apiFetch, formatDateTime } from '../../lib/api';
+import { apiFetch, clearTokens, formatDateTime } from '../../lib/api';
 
 interface SessionRow {
   session_id: string;
@@ -15,9 +16,13 @@ interface SessionRow {
 
 export function SettingsPage() {
   const { user, refreshUser } = useAuth();
+  const navigate = useNavigate();
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [companyName, setCompanyName] = useState(user?.company_name || '');
   const [pwForm, setPwForm] = useState({ current_password: '', new_password: '' });
+  const [deletePw, setDeletePw] = useState('');
+  const [verifyToken, setVerifyToken] = useState('');
+  const [devVerifyToken, setDevVerifyToken] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +65,56 @@ export function SettingsPage() {
   const revokeSession = async (sid: string) => {
     await apiFetch(`/api/auth/sessions/${sid}`, { method: 'DELETE' });
     loadSessions();
+  };
+
+  const sendVerification = async () => {
+    setError(null);
+    try {
+      const res = await apiFetch<{ message: string; detail?: { verification_token?: string } }>(
+        '/api/auth/send-verification',
+        { method: 'POST' },
+      );
+      setMsg(res.message);
+      if (res.detail?.verification_token) {
+        setDevVerifyToken(res.detail.verification_token);
+        setVerifyToken(res.detail.verification_token);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send verification');
+    }
+  };
+
+  const confirmVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/auth/verify-email', {
+        method: 'POST',
+        body: JSON.stringify({ token: verifyToken }),
+      });
+      setMsg(res.message);
+      setDevVerifyToken(null);
+      await refreshUser();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed');
+    }
+  };
+
+  const deleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!confirm('Permanently delete your account, cameras, detection events, and snapshots? This cannot be undone.')) return;
+    setError(null);
+    try {
+      await apiFetch('/api/user/account', {
+        method: 'DELETE',
+        body: JSON.stringify({ password: deletePw }),
+      });
+      clearTokens();
+      navigate('/');
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Account deletion failed');
+    }
   };
 
   return (
@@ -105,7 +160,7 @@ export function SettingsPage() {
 
       <div className="card p-5">
         <h2 className="font-bold text-slate-900 mb-3">Active Sessions</h2>
-        <div className="divide-y divide-slate-100 text-xs">
+          <div className="divide-y divide-slate-100 text-xs">
           {sessions.map((s) => (
             <div key={s.session_id} className="py-2.5 flex items-center justify-between gap-4">
               <div className="min-w-0">
@@ -122,6 +177,46 @@ export function SettingsPage() {
           ))}
         </div>
       </div>
+
+      {/* Email Verification */}
+      <div className="card p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <MailCheck className="h-4 w-4 text-navy-900" />
+            <h2 className="font-bold text-slate-900">Email Verification</h2>
+          </div>
+          <StatusBadge status={user?.email_verified ? 'active' : 'queued'} label={user?.email_verified ? 'Verified' : 'Unverified'} />
+        </div>
+        {!user?.email_verified && (
+          <div className="space-y-3">
+            <button type="button" onClick={sendVerification} className="btn-secondary text-xs">Send Verification Token</button>
+            {devVerifyToken && (
+              <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded p-2 font-mono break-all">
+                Dev verification token (SMTP unconfigured): {devVerifyToken}
+              </div>
+            )}
+            <form onSubmit={confirmVerification} className="flex gap-2">
+              <input className="input font-mono text-xs" required placeholder="Paste verification token" value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)} />
+              <button className="btn-navy text-xs shrink-0">Verify</button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      {/* Delete Account & Data */}
+      <form onSubmit={deleteAccount} className="card p-5 border-red-200 space-y-3">
+        <div className="flex items-center gap-2 text-red-700">
+          <Trash2 className="h-4 w-4" />
+          <h2 className="font-bold">Danger Zone — Delete Account &amp; Data</h2>
+        </div>
+        <p className="text-xs text-slate-600">
+          Permanently deletes your user account, cameras, encrypted credentials, detection events, notifications, and evidence snapshots.
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input className="input sm:max-w-xs" type="password" required placeholder="Confirm your password" value={deletePw} onChange={(e) => setDeletePw(e.target.value)} />
+          <button type="submit" className="btn-primary text-xs">Permanently Delete My Account</button>
+        </div>
+      </form>
     </div>
   );
 }
